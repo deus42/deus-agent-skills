@@ -302,3 +302,107 @@ test('scopes diff gate with --paths and --paths-file on shared dirty trees and f
   assert.equal(missingFile.status, 2);
   assert.equal(missingFile.json.verdict, 'ERROR_FAIL_CLOSED');
 });
+
+test('fails closed on nonexistent repo, supports --staged without unstaged masking, and avoids HTTP header / comment false positives', (t) => {
+  // 1. Nonexistent repository path fails closed with exit 2 (never CLEAN)
+  const missingRepo = runScan('/nonexistent/path/for-slop-scan-test-404');
+  assert.equal(missingRepo.status, 2);
+  assert.equal(missingRepo.json.verdict, 'ERROR_FAIL_CLOSED');
+
+  const dir = makeRepo({
+    'src/http.ts': 'export const ok = 1;\n',
+    'src/staged.ts': 'export const x = 1;\n',
+  });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 2. Ordinary HTTP headers map and URLs inside comments must stay CLEAN
+  writeFiles(dir, {
+    'src/http.ts': [
+      '// Reference export URL: https://drive.google.com/uc?id=1 and https://drive.google.com/uc?id=2',
+      'export const DEFAULT_HEADERS = {',
+      '  "Content-Type": "application/json",',
+      '  "Cache-Control": "no-store",',
+      '  "Accept": "application/json",',
+      '  "X-Request-Id": "req-1",',
+      '  "User-Agent": "service-client/1.0",',
+      '  "Accept-Language": "en-US",',
+      '};',
+      '',
+    ].join('\n'),
+  });
+  const cleanRes = runScan(dir, ['--diff']);
+  assert.equal(cleanRes.status, 0, `Expected CLEAN on HTTP headers & comments, got: ${JSON.stringify(cleanRes.json.flags)}`);
+
+  // 3. --staged catches staged defects even if unstaged working-tree edits remove them
+  writeFiles(dir, {
+    'src/staged.ts': 'export function hack() { if (process.env.VITEST) return 42; return 1; }\n',
+  });
+  execFileSync('git', ['add', 'src/staged.ts'], { cwd: dir });
+  writeFiles(dir, {
+    'src/staged.ts': 'export function hack() { return 1; }\n',
+  });
+  const stagedRes = runScan(dir, ['--staged']);
+  assert.equal(stagedRes.status, 2);
+  assert.equal(stagedRes.json.verdict, 'BLOCK_SLOP_REVIEW');
+  assert.ok(stagedRes.json.flags.some((f) => f.kind === 'test_env_shortcut_in_src'));
+
+  // 4. Custom --domain-ids flags custom catalog IDs in executable code, and invalid regex fails closed
+  writeFiles(dir, {
+    'src/custom.ts': 'export const ids = ["SKU-00101", "SKU-00202"];\n',
+  });
+  const customIdRes = runScan(dir, ['--diff', '--domain-ids', 'SKU-\\d{5}']);
+  assert.equal(customIdRes.status, 2);
+  assert.ok(customIdRes.json.flags.some((f) => f.kind === 'benchmax_hardcoded_ids'));
+  const badRegex = runScan(dir, ['--diff', '--domain-ids', '[unclosed']);
+  assert.equal(badRegex.status, 2);
+  assert.equal(badRegex.json.verdict, 'ERROR_FAIL_CLOSED');
+});
+
+test('rejects unknown flags, .gitattributes -diff bypass, traversal paths, bracket pathspec globs, and subdirectory drift', (t) => {
+  const dir = makeRepo({
+    'src/app.ts': 'export const ok = 1;\n',
+    'src/pages/[id]/route.ts': 'export const ok = 1;\n',
+    'src/pages/i/route.ts': 'export const ok = 1;\n',
+  });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1. Unknown flag fails closed with exit 2 (never silently falls back to full repo scan)
+  const badFlag = runScan(dir, ['--stagd']);
+  assert.equal(badFlag.status, 2);
+  assert.equal(badFlag.json.verdict, 'ERROR_FAIL_CLOSED');
+
+  // 2. Unstaged .gitattributes (-diff) cannot hide a staged defect
+  writeFiles(dir, {
+    'src/app.ts': 'export function bad() { if (process.env.VITEST) return 42; return 1; }\n',
+  });
+  execFileSync('git', ['add', 'src/app.ts'], { cwd: dir });
+  writeFiles(dir, { '.gitattributes': '*.ts -diff\n' });
+  const attrRes = runScan(dir, ['--staged']);
+  assert.equal(attrRes.status, 2);
+  assert.ok(attrRes.json.flags.some((f) => f.kind === 'test_env_shortcut_in_src'));
+
+  // 3. Running from a subdirectory resolves the git root and catches the staged defect
+  const subRes = runScan(path.join(dir, 'src'), ['--staged']);
+  assert.equal(subRes.status, 2);
+  assert.ok(subRes.json.flags.some((f) => f.kind === 'test_env_shortcut_in_src'));
+
+  // 4. --paths normalizes src/./app.ts, rejects ../ traversal, and treats [id] literally (not as glob matching i)
+  fs.unlinkSync(path.join(dir, '.gitattributes'));
+  writeFiles(dir, {
+    'src/app.ts': 'export const ok = 1;\n',
+    'src/pages/[id]/route.ts': 'export const ok = 2;\n',
+    'src/pages/i/route.ts': 'export function leak() { if (process.env.VITEST) return 9; return 0; }\n',
+  });
+  execFileSync('git', ['reset', '-q'], { cwd: dir });
+
+  const traversal = runScan(dir, ['--diff', '--paths', '../outside.ts']);
+  assert.equal(traversal.status, 2);
+  assert.equal(traversal.json.verdict, 'ERROR_FAIL_CLOSED');
+
+  const literalBracket = runScan(dir, ['--diff', '--paths', 'src/pages/[id]/route.ts']);
+  assert.equal(literalBracket.status, 0, `Expected literal [id] path to ignore pages/i: ${JSON.stringify(literalBracket.json.flags)}`);
+
+  const normPath = runScan(dir, ['--diff', '--paths', 'src/./pages/i/route.ts']);
+  assert.equal(normPath.status, 2);
+  assert.ok(normPath.json.flags.some((f) => f.file === 'src/pages/i/route.ts'));
+});

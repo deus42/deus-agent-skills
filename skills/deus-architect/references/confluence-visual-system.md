@@ -16,7 +16,7 @@ Apply with judgment: include visuals only when they reduce ambiguity, and never 
 
 | Layer | Best Used For | Mandatory Tooling & Rules |
 | --- | --- | --- |
-| **1. Stakeholder Diagrams** (systems, cloud topologies, E2E integrations, sequences) | Confluence SD/HLS/ADR, architecture review boards, executive PDFs | **Lucid MCP code-first** (`deus-drawing` + `diagram-constitution`). **Mermaid is banned** for stakeholder output. Concrete system names (never generic `Event bus`), concise 1–4 word verb/payload/protocol label on every arrow, automated bbox containment/overlap audit, `use_assisted_layout=false`, full-size PNG eye inspection. Embed as full-width static attachment (`ac:width="1800"`). |
+| **1. Stakeholder Diagrams** (systems, cloud topologies, E2E integrations, sequences) | Confluence SD/HLS/ADR, architecture review boards, executive PDFs | **Code-first vector diagrams** (`deus-drawing` + `references/laws.md` + `references/lucid-primitives.md`). **Mermaid is banned** for stakeholder output. Concrete system names (never generic `Event bus`), concise 1–4 word verb/payload/protocol label on every arrow, automated bbox containment/overlap audit, `use_assisted_layout=false`, full-size PNG eye inspection. Embed as full-width static attachment (`ac:width="1800"`). |
 | **2. Lightweight Trees & State Flows** (entity hierarchies, identity chains, lifecycles, cart/catalog structures) | Inline inside SD/HLS sections where a bulky diagram adds noise | **Monospace ASCII/Unicode `code` blocks** (`language="text"`, strictly `<= 115` chars/line) using clean box-drawing (`├──`, `└──`, `──►`, `◄──`, `▼`). Never use prose tables for lifecycles or directional flows. |
 | **3. Timelines, Roadmaps & Readiness Charts** | Migration waves, consolidated roadmaps, readiness summaries | **Deterministic SVG → 2× PNG** (e.g., `1280×1016` → `2560×2032`) uploaded as crisp full-width PNG attachment. |
 | **4. Internal Markdown Drafts & Non-Lucid Projects** | Early `[Intent]` scaffolds, internal markdown repos, non-Lucid environments | **Mermaid 10+ safety rules:** quote every node/edge label containing `()[]{}:/`, zero HTML tags (`<br/>`, `<b>`), never start edge labels with `1)`/`2)` (use `Step 1:` / `Step 2:`), show trust boundaries, owners, and retry/DLQ paths. |
@@ -27,7 +27,7 @@ Apply with judgment: include visuals only when they reduce ambiguity, and never 
 
 ## 2. Confluence Page & Table Geometry
 
-Smart defaults calibrated across 371 authored pages — override only when a simpler shape clearly improves scan speed.
+Smart defaults for scannable Confluence Cloud pages — override whenever a simpler shape clearly improves scan speed.
 
 - **Full-Width Page Appearance:** Set both page properties on every published Confluence page:
   - `content-appearance-published = "full-width"`

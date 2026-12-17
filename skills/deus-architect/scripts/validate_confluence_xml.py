@@ -69,7 +69,7 @@ EXPLICIT_ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "Explicit AI-authored/edited credit",
         re.compile(
             r"\b(?:generated|written|authored|created|edited|drafted)\s+(?:by|with|via|using)\s+"
-            r"(?:ai|llm|claude|opus|sonnet|haiku|fable|gemini|gpt|codex|chatgpt|openai|anthropic|cursor|composer|antigravity)\b",
+            r"(?:ai|llm|claude|opus|sonnet|haiku|gemini|gpt|codex|chatgpt|openai|anthropic|github\s+copilot|copilot|cursor)\b",
             re.I,
         ),
     ),
@@ -77,18 +77,17 @@ EXPLICIT_ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Model/tool names: always banned in version messages & XML comments; body allows only with opt-in
 MODEL_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Claude model/tool name", re.compile(r"\bclaude(?:\s+(?:code|opus|sonnet|haiku|fable|\d))?\b", re.I)),
-    ("Opus/Sonnet/Haiku/Fable version", re.compile(r"\b(?:opus|sonnet|haiku|fable)\s+\d+(?:\.\d+)?\b", re.I)),
+    ("Claude model/tool name", re.compile(r"\bclaude(?:\s+(?:code|opus|sonnet|haiku|\d))?\b", re.I)),
+    ("Opus/Sonnet/Haiku version", re.compile(r"\b(?:opus|sonnet|haiku)\s+\d+(?:\.\d+)?\b", re.I)),
     ("Gemini model name", re.compile(r"\bgemini\s+\d+(?:\.\d+)?(?:\s+\w+)?\b", re.I)),
     ("GPT model name", re.compile(r"\bgpt-\d+(?:\.\d+)?(?:\s+\w+)?\b", re.I)),
-    ("Composer model name", re.compile(r"\bcomposer\s+\d+(?:\.\d+)?\b", re.I)),
     ("ChatGPT / OpenAI / Anthropic", re.compile(r"\b(?:chatgpt|openai|anthropic)\b", re.I)),
-    ("Codex / Antigravity / Cursor AI", re.compile(r"\b(?:codex|antigravity|cursor\s+(?:ide|ai|cli|agent))\b", re.I)),
+    ("Codex / Cursor AI / Copilot", re.compile(r"\b(?:codex|github\s+copilot|cursor\s+(?:ide|ai|cli|agent|editor))\b", re.I)),
 )
 
-# Version messages never legitimately discuss database cursors; ban bare Cursor too
-VERSION_MESSAGE_EXTRA_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Cursor tool name", re.compile(r"\bcursor\b", re.I)),
+# Leaked markdown bold (**word** / **ціна** / **important!**) inside <code>, without flagging 2**8, **kwargs, or globs (**/*.ts)
+CODE_MARKDOWN_BOLD_RE = re.compile(
+    r"(?<![\w/])\*\*(?=\S)[^*\n]{1,60}(?<=\S)\*\*(?![\w/])"
 )
 
 # Advisory-only checks (never hard fail)
@@ -110,7 +109,7 @@ SD_PURITY_ADVISORY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2}"
             r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?"
-            r"|202[6-9])\b",
+            r"|20\d{2})\b",
             re.I,
         ),
     ),
@@ -251,7 +250,7 @@ def validate_storage_xml(
         title_decoded = html.unescape(title)
         title_hits = _match_patterns(
             title_decoded,
-            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS + VERSION_MESSAGE_EXTRA_PATTERNS,
+            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS,
         )
         if title_hits:
             errors.append(f"{ctx}AI tool/model attribution in page title: {', '.join(title_hits)}.")
@@ -260,7 +259,7 @@ def validate_storage_xml(
         vm_decoded = html.unescape(version_message)
         vm_hits = _match_patterns(
             vm_decoded,
-            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS + VERSION_MESSAGE_EXTRA_PATTERNS,
+            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS,
         )
         if vm_hits:
             errors.append(f"{ctx}AI tool/model attribution in version message: {', '.join(vm_hits)}.")
@@ -288,7 +287,7 @@ def validate_storage_xml(
             continue
         if any(_local_html_tag(desc.tag) == "a" for desc in code_el.iter()):
             code_link_hits += 1
-        if "**" in _elem_decoded_text(code_el):
+        if CODE_MARKDOWN_BOLD_RE.search(_elem_decoded_text(code_el)):
             code_bold_hits += 1
     if code_bold_hits:
         errors.append(f"{ctx}Leaked markdown '**' found inside {code_bold_hits} <code> element(s).")
@@ -315,31 +314,29 @@ def validate_storage_xml(
     def _is_anchor_block(el: ET.Element) -> bool:
         if el.tag == AC_MACRO_TAG and el.attrib.get(AC_NAME_ATTR) == "anchor":
             return True
-        if _local_html_tag(el.tag) == "p":
+        if _local_html_tag(el.tag) in {"p", "div"}:
             sub = [c for c in el if c.tag is not ET.Comment]
             if (
-                len(sub) == 1
+                sub
                 and sub[0].tag == AC_MACRO_TAG
                 and sub[0].attrib.get(AC_NAME_ATTR) == "anchor"
                 and not (el.text or "").strip()
-                and not (sub[0].tail or "").strip()
             ):
                 return True
         return False
 
-    bad_after_anchors = 0
+    bad_placed_anchors = 0
     for parent in root.iter():
         children = [c for c in parent if c.tag is not ET.Comment]
         for idx, ch in enumerate(children):
             if not _is_anchor_block(ch):
                 continue
-            prev_is_heading = idx > 0 and _local_html_tag(children[idx - 1].tag) in HEADING_TAGS
             next_is_heading = (idx + 1 < len(children)) and _local_html_tag(children[idx + 1].tag) in HEADING_TAGS
-            if prev_is_heading and not next_is_heading:
-                bad_after_anchors += 1
-    if bad_after_anchors:
+            if not next_is_heading:
+                bad_placed_anchors += 1
+    if bad_placed_anchors:
         errors.append(
-            f"{ctx}{bad_after_anchors} Confluence anchor macro(s) placed immediately AFTER <h1>-<h6>; emit heading anchors immediately BEFORE the heading."
+            f"{ctx}{bad_placed_anchors} Confluence anchor macro(s) not immediately preceding <h1>-<h6>; emit heading anchors immediately BEFORE their heading."
         )
 
     # 8. Decoded body prose, rendered code macros, and XML comments
@@ -359,7 +356,7 @@ def validate_storage_xml(
             code_model_hits = _match_patterns(joined_code, MODEL_NAME_PATTERNS)
             if code_model_hits:
                 errors.append(
-                    f"{ctx}AI tool/model name in code macro (pass allow_model_names_in_body=True if intentional): "
+                    f"{ctx}AI tool/model name in code macro (pass --allow-models / allow_model_names_in_body=True if intentional): "
                     + ", ".join(code_model_hits)
                     + "."
                 )
@@ -369,7 +366,7 @@ def validate_storage_xml(
         joined_comments = "\n".join(comments)
         comment_hits = _match_patterns(
             joined_comments,
-            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS + VERSION_MESSAGE_EXTRA_PATTERNS,
+            EXPLICIT_ATTRIBUTION_PATTERNS + MODEL_NAME_PATTERNS,
         )
         if comment_hits:
             errors.append(f"{ctx}AI tool/model attribution in XML comment: {', '.join(comment_hits)}.")
@@ -379,7 +376,7 @@ def validate_storage_xml(
         body_model_hits = _match_patterns(prose, MODEL_NAME_PATTERNS)
         if body_model_hits:
             errors.append(
-                f"{ctx}AI tool/model name in page body (pass allow_model_names_in_body=True if intentional): "
+                f"{ctx}AI tool/model name in page body (pass --allow-models / allow_model_names_in_body=True if intentional): "
                 + ", ".join(body_model_hits)
                 + "."
             )

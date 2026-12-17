@@ -14,12 +14,12 @@
 
 ## 1. How to Run the Grill in Plan Mode
 
-Delegate design-tree frontier mechanics to `grilling` and enforce these `deus-architect` rules on every round:
+Enforce these `deus-architect` rules on every grill round:
 
 - **Verify live facts FIRST (Phase 0):** Never ask about environments, release dates, existing routes, repo behaviors, or owners that code, Jira, or Confluence already answer. Every question must be a genuine **decision, trade-off, or ownership call** built on verified facts.
 - **Interactive Plan Mode delivery:** Let the unsettled design-tree frontier determine the number of rounds; present each frontier round via the interactive multiple-choice widget (`ask_question` / equivalent UI prompt) with the strongest recommendation first prefixed `(Recommended)` and genuinely distinct alternatives (never cosmetic rewordings of the same option). If a harness prompt widget caps questions per call (e.g., 3–5), split a larger frontier round cleanly across consecutive calls rather than dropping decisions or dumping a manual-typing wall.
 - **Frontier discipline:** Ask only questions whose prerequisites are already settled. Recompute downstream questions after every round's answers.
-- **Visual A/B mockups:** Whenever document layout, table structure, or diagram dialect is meaningfully open in Tier 3, render concrete A/B options via `html_preview` → `html_render` before locking the format.
+- **Visual A/B mockups:** Whenever document layout, table structure, or diagram dialect is meaningfully open in Tier 3, render concrete A/B options (HTML preview or rendered mockup when your harness supports it) before locking the format.
 - **Tier sizing:**
   - **Tier 1 (`0–5` Qs):** Quick review / recommendation / 1-pager. If verified facts suffice, send one compact propose-and-correct assumptions table instead of multi-round grilling.
   - **Tier 2 (`10–20` Qs):** ADR / Short Technical SD / Event Contract. Work frontier rounds across Domains 1–4 + flip conditions + Domain 6 shape until settled.
@@ -91,9 +91,9 @@ Select applicable frontier questions after Phase 0 BRD Intake:
 
 1. **Archetype & audience:** Which exact archetype(s) are we producing (`Pure Stakeholder SD`, `Short Tech SD`, `Platform/Umbrella HLS`, `ADR`, `1-Pager`, `Contract`, `Migration`, `Analysis`, `Review Comment`) and who makes decisions from it?
 2. **Purity & coupled companion split:** Which concerns stay in this page versus offloading cleanly to Open Questions, Payload Contract, Solution Register, WBS, or Traceability Matrix?
-3. **Visual portfolio plan:** Which views deserve code-first **Lucid PNG diagrams** (landscape, E2E flow, sequence), which belong as compact **ASCII/Unicode trees** (`<= 115` chars), which need **SVG timelines/charts**, and where does `<expand>` keep the first screen scannable?
+3. **Visual portfolio plan:** Which views deserve code-first **vector PNG diagrams** (Lucid or SVG: landscape, E2E flow, sequence), which belong as compact **ASCII/Unicode trees** (`<= 115` chars), which need **SVG timelines/charts**, and where does `<expand>` keep the first screen scannable?
 4. **Depth & length target:** Confirm target section depth (matching the archetype budget) and which legacy/reference inventories collapse into an Appendix.
-5. **Authoring & verification mode:** Confirm Docs-as-Code (`build_<slug>.py`) vs Markdown, target 3-family writing pipeline (`#1` vs `#2` vs Refactor Group 1/2), and whether coupled baseline pages must be synced in the same batch.
+5. **Authoring & verification mode:** Confirm Docs-as-Code (`build_<slug>.py`) vs Markdown, multi-stage writing separation (`references/multi-agent-pipeline.md`), and whether coupled baseline pages must be synced in the same batch.
 
 ---
 
@@ -105,5 +105,5 @@ Before exiting Phase 1 and launching Phase 2/3 subagents, verify the locked Spec
 - [ ] Verified live-state facts vs working assumptions for any partial/open BRDs + exact flip branches;
 - [ ] Per-system contract & delta map (including `Zero change` confirmations);
 - [ ] All six hard invariants verified (Organisational-Fit, Zero-Trust/Fail-Closed, Distributed-Systems Honesty, Single-Owner SoT/Read-Over-Copy, Reversibility/Transition, Verified-Truth/Policy-Boundary);
-- [ ] Visual plan (Lucid PNGs vs ASCII trees vs SVG charts) and coupled baseline sync list;
+- [ ] Visual plan (vector PNGs vs ASCII trees vs SVG charts) and coupled baseline sync list;
 - [ ] Explicit user approval to proceed.

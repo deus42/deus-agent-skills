@@ -18,7 +18,7 @@ Select the smallest archetype that resolves the decision. Never force a monolith
 
 | Archetype | Typical Volume | Table Budget | Voice Register | Purity Guidance (Context-Aware) |
 | --- | --- | --- | --- | --- |
-| **Pure Stakeholder SD** | ~2,500–4,500 words | 2–5 compact tables (prose + Lucid PNG + ASCII trees) | Declarative target state | Solution delta only; zero dates, sprints, sign-off counters, ticket walls, or named individuals; link to OQ/Contract/WBS. |
+| **Pure Stakeholder SD** | ~2,500–4,500 words | 2–5 compact tables (prose + vector PNG + ASCII trees) | Declarative target state | Solution delta only; zero dates, sprints, sign-off counters, ticket walls, or named individuals; link to OQ/Contract/WBS. |
 | **Short Technical SD** | ~1,500–2,500 words | 5–7 compact tables (1 row/item, short phrases) | Concise technical | Includes schema/fields, quantitative flip condition, live issue links, separated 5-state epistemic blocks. |
 | **Platform / Umbrella HLS** | ~350–550 lines (~3,000–5,500 words) | Compact comparison/trust/route matrices | Accountable owner (`must`/`will`) | Program-neutral for Foundation; `[Intent]`-first outline; allows auth/trust/rollback matrices + `§5 Risks/Assumptions/OQ`; zero calendar dates, Document Control, Change Log, or `TBD`. |
 | **ADR** | ~800–1,500 words (collapse deep `file:line` appendices) | 2–4 compact tables | First-person SA opinion | Decision-focused (not full impl spec); mandatory quantitative flip conditions + 5-state epistemic separation. |
@@ -43,9 +43,9 @@ Use when presenting a single E2E commercial or user capability delta (`<= 7` sys
    - `1.2 Core Decisions` (one short single-line bullet list summarizing key requirements and architectural choices, linked once to Business Requirements — zero In/Out scope grids or `ASSUMPTION`/`DEFERRED` chip tables).
    - `1.3 Terminology` (resolve overloaded business vs technical terms, e.g., `Agreement != legal contract`).
 3. **2. Overall Solution Design:**
-   - `2.1 Systems and Integrations` (Lucid PNG landscape diagram with concrete system names and exact verb/payload arrow labels).
+   - `2.1 Systems and Integrations` (vector PNG landscape diagram — Lucid or SVG — with concrete system names and exact verb/payload arrow labels).
    - `2.2 Entities and Identifier Chain` (ASCII/Unicode hierarchy tree + directional Keys diagram — **Single Source of Truth lives ONCE here**).
-   - `2.3 End-to-End Flow` (Lucid sequence/flow PNG + compact Manual Gates table if human gates exist + Identity/Onboarding chain ASCII tree + numbered `<ol>` walkthrough).
+   - `2.3 End-to-End Flow` (vector sequence/flow PNG + compact Manual Gates table if human gates exist + Identity/Onboarding chain ASCII tree + numbered `<ol>` walkthrough).
    - `2.4 Lifecycle and State Transitions` (ASCII/Unicode state-flow visual — never a prose table — plus explicit rejection/immutability/finality rules).
 4. **3. System Responsibilities (Delta Only):**
    - One subsection per touched system (`3.1..3.N`). Each covers strictly: (a) inbound/outbound contracts & server-side validation, (b) domain rules/invariants & delta-only changes (or explicit `Zero change / pass-through only`). Inline lightweight ASCII trees or focused Lucid diagrams where structure is complex.

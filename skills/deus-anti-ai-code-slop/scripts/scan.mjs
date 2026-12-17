@@ -4,13 +4,13 @@
 // (TS/JS, Python, GDScript, Go, Rust, Swift, Java/Kotlin, Ruby, C/C++/C#).
 //
 // Usage:
-//   node scripts/scan.mjs [repoPath] [--commits 500] [--top 15] [--json]
-//   node scripts/scan.mjs [repoPath] --diff [baseRef] [--paths p1,p2] [--paths-file file] [--json] [--no-fail]
+//   node scripts/scan.mjs [repoPath] [--commits 500] [--top 15] [--support-paths <regex>] [--domain-ids <regex>] [--json]
+//   node scripts/scan.mjs [repoPath] --diff [baseRef] [--staged] [--paths p1,p2] [--paths-file file] [--domain-ids <regex>] [--json] [--no-fail]
 //
-// Exit codes in --diff mode (unless --no-fail):
+// Exit codes:
 //   0 = CLEAN
-//   1 = WARN_CHECK_EDGE_CASING
-//   2 = BLOCK_SLOP_REVIEW (or invalid git/baseRef — fails closed)
+//   1 = WARN_CHECK_EDGE_CASING (--diff / --staged unless --no-fail)
+//   2 = BLOCK_SLOP_REVIEW or ERROR_FAIL_CLOSED (missing repo, invalid ref/regex, git/read failure)
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -34,20 +34,22 @@ const NON_APP_TOP_DIR_RE = /^(tasks|docs|marketing|deploy|\.github)\//i;
 
 const SLOP_OK_RE = /(?:\/\/|#)\s*slop-ok:\s*\S+/i;
 const EDGE_KW_RE = /\b(fallback|legacy|compat|compatibility|overrides|overridden|workaround|hack|band[-_ ]?aid|corrupt|repair|special[-_ ]?case|edge[-_ ]?case|malformed|chronically[-_ ]?blocked|known[-_ ]?broken|tombstone|quarantine)\b/gi;
-const BENCHMAX_ID_RE = /\b(?:ol:OL\d+A|tt\d{7,8}|name:[0-9a-f]{12,}|oid=00D[A-Za-z0-9]{12}|drive\.google\.com\/uc|app\.box\.com\/shared\/static)\b/g;
+const BENCHMAX_ID_RE = /(?:drive\.google\.com\/uc|app\.box\.com\/shared\/static|https?:\/\/[^\s"'`]+\.(?:csv|jsonl|parquet|sqlite|dump)\b)/g;
 const TEST_ENV_SHORTCUT_RE = /\b(?:PYTEST_CURRENT_TEST|VITEST|JEST_WORKER_ID|MOCHA|testing\.Testing\s*\(|NODE_ENV\s*[!=]==?\s*["']test["']|OS\.has_feature\s*\(\s*["']testing["']\s*\))/;
 const TEST_WEAKENING_RE = /(?:\b(?:it|test|describe|context)\.skip\s*\(|\b(?:xit|xdescribe|xtest)\s*\(|@pytest\.mark\.(?:skip|xfail)\b|#\[ignore\]|\bt\.Skip(?:f|Now)?\s*\(|@(?:ts-ignore|ts-expect-error|ts-nocheck)\b|eslint-disable(?:-next-line)?\b|#\s*noqa\b)/;
 const ASSERTION_RE = /\b(?:expect\s*\(|assert(?:Equal|Equals|True|False|Raises|In|Is|Not)?\b|assert_eq!\s*\(|assert_ne!\s*\(|assert!\s*\(|t\.(?:Error|Fatal|Fail))/;
-// Matches benchmaxxing literal equality: multi-word string ("black widow"), literal array ([1, 2, 3]), or external ID literal
-const LITERAL_BRANCH_RE = /\b(?:if|elif|else\s+if|case)\b[^\n]{0,80}(?<![!=])===?\s*(?:["'][^"'\n]*\s+[^"'\n]{2,50}["']|\[[^\]]{2,40}\]|["'](?:tt\d{6,}|ol:OL\d+A|https?:\/\/[^"']+)["'])/;
+// Matches benchmaxxing literal equality: multi-word string ("black widow"), literal array ([1, 2, 3]), or direct URL literal
+const LITERAL_BRANCH_RE = /\b(?:if|elif|else\s+if|case)\b[^\n]{0,80}(?<![!=])===?\s*(?:["'][^"'\n]*\s+[^"'\n]{2,50}["']|\[[^\]]{2,40}\]|["']https?:\/\/[^"']+["'])/;
 
 const DIY_INFRA_TOKEN_RE = /(?:^|[-_/.])(queue|runner|sync|refresh|resolver|worker|lease|checkpoint|backoff|reconcil|topup|enrichment)(?:[-_/.]|$)/i;
 const DIY_HELPER_RE = /\b(?:(?:async\s+)?function|def|func|fn)\s+(?:\([^)]+\)\s+)?((?:with_?\w*retry\w*|retry[A-Z_]\w*|(?:acquire|release|renew|extend)_?\w*lease\w*|(?:save|load|write|read|persist|resume|sync)_?\w*checkpoint\w*|\w*(?:circuit_?breaker|transient\w*error)\w*))\b/gi;
 const DATED_FILE_RE = /(?:20[2-9]\d{5}|20[2-9]\d-\d{2}-\d{2})/;
 const YEAR_PINNED_SRC_RE = /[-_](20[2-9]\d)(?:[-_.]|$)/;
 const ONEOFF_SCRIPT_PREFIX_RE = /^(repair|curate|fix|patch|clean|prune|remove|delete|dedup|dedupe|merge|split|attach|link|reassign|restore|reconcile|rewrite|normalize|sanitize|override|backfill)[-_]/i;
-const SUPPORT_PATH_RE = /(?:^|[-_/.])(scraper|crawler|enrich|sync|import|observability|admin|audit|health|repair|corrupt|backfill|resolver|heuristic|fallback|legacy|compat|queue|worker|ratings|metadata|external[-_]?link|backdrop|awards|festivals)(?:[-_/.]|$)/i;
+const DEFAULT_SUPPORT_PATH_PATTERN = '(?:^|[-_/.])(scraper|crawler|enrich|sync|import|observability|admin|audit|health|repair|corrupt|backfill|resolver|heuristic|fallback|legacy|compat|queue|worker)(?:[-_/.]|$)';
 const EXCLUDED_FIX_LOOP_SCOPES = new Set(['ci', 'deps', 'docs', 'chore', 'build', 'release']);
+const HTTP_OR_CONFIG_KEY_RE = /^(?:(?:x|sec|access-control|content|cache|accept|if|transfer|proxy|strict|referrer|permissions|cross-origin)-[a-z0-9-]+|accept|authorization|connection|cookie|etag|expect|forwarded|from|host|origin|pragma|range|referer|te|trailer|upgrade|user-agent|vary|via|warning|location|server|date|expires|allow)$/i;
+const HTTP_OR_CONFIG_VAL_RE = /^(?:(?:application|text|image|audio|video|multipart)\/[a-z0-9.+-]+(?:;\s*[a-z0-9=._-]+)*|(?:no-store|no-cache|private|public|must-revalidate|max-age=\d+|gzip|br|deflate|chunked|keep-alive|close|same-origin|strict-origin|utf-8)(?:,\s*[a-z0-9=._-]+)*)$/i;
 
 const GENERIC_STEMS = new Set([
   'page', 'layout', 'route', 'index', 'types', 'type', 'schema', 'utils', 'util',
@@ -67,10 +69,13 @@ function parseArgs(argv) {
     top: 15,
     json: false,
     diff: false,
+    staged: false,
     diffBase: null,
     noFail: false,
     pathsRaw: [],
     pathsFiles: [],
+    supportPathsPattern: null,
+    domainIdsPattern: null,
     argError: null,
   };
   const positional = [];
@@ -78,9 +83,26 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--json') opts.json = true;
     else if (a === '--no-fail') opts.noFail = true;
-    else if (a === '--commits') opts.commits = Number.parseInt(argv[++i] || '500', 10) || 500;
-    else if (a === '--top') opts.top = Number.parseInt(argv[++i] || '15', 10) || 15;
-    else if (a === '--paths') {
+    else if (a === '--staged') {
+      opts.diff = true;
+      opts.staged = true;
+    } else if (a === '--commits') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--') || !/^\d+$/.test(val)) opts.argError = '--commits requires a positive integer';
+      else opts.commits = Number.parseInt(val, 10) || 500;
+    } else if (a === '--top') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--') || !/^\d+$/.test(val)) opts.argError = '--top requires a positive integer';
+      else opts.top = Number.parseInt(val, 10) || 15;
+    } else if (a === '--support-paths') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--')) opts.argError = '--support-paths requires a regex pattern';
+      else opts.supportPathsPattern = val;
+    } else if (a === '--domain-ids') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--')) opts.argError = '--domain-ids requires a regex pattern';
+      else opts.domainIdsPattern = val;
+    } else if (a === '--paths') {
       const val = argv[++i];
       if (!val || val.startsWith('--')) opts.argError = '--paths requires a comma-separated list of file paths';
       else opts.pathsRaw.push(val);
@@ -91,7 +113,9 @@ function parseArgs(argv) {
     } else if (a === '--diff') {
       opts.diff = true;
       if (argv[i + 1] && !argv[i + 1].startsWith('--')) opts.diffBase = argv[++i];
-    } else if (!a.startsWith('--')) {
+    } else if (a.startsWith('--')) {
+      opts.argError = `Unknown flag: ${a}`;
+    } else {
       positional.push(a);
     }
   }
@@ -99,27 +123,57 @@ function parseArgs(argv) {
   return opts;
 }
 
-function normalizeScopePath(repoPath, raw) {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  let rel = trimmed.replace(/\\/g, '/');
-  if (path.isAbsolute(trimmed)) {
-    const computed = path.relative(repoPath, trimmed).replace(/\\/g, '/');
-    if (computed.startsWith('..')) return null;
-    rel = computed;
+function compileOptionalRegex(pattern, flags, flagName) {
+  if (!pattern) return { ok: true, regex: null };
+  try {
+    return { ok: true, regex: new RegExp(pattern, flags) };
+  } catch (err) {
+    return { ok: false, error: `Invalid regex for ${flagName}: ${err.message}` };
   }
-  rel = rel.replace(/^\.\//, '').replace(/\/+$/, '');
-  return rel || null;
 }
 
-function resolvePathScope(opts) {
+function buildDomainIdRegex(extraPattern) {
+  if (!extraPattern) return { ok: true, regex: BENCHMAX_ID_RE };
+  const check = compileOptionalRegex(extraPattern, 'g', '--domain-ids');
+  if (!check.ok) return check;
+  return { ok: true, regex: new RegExp(`(?:${BENCHMAX_ID_RE.source})|(?:${extraPattern})`, 'g') };
+}
+
+function buildSupportPathRegex(extraPattern) {
+  if (!extraPattern) return { ok: true, regex: new RegExp(DEFAULT_SUPPORT_PATH_PATTERN, 'i') };
+  const check = compileOptionalRegex(extraPattern, 'i', '--support-paths');
+  if (!check.ok) return check;
+  return { ok: true, regex: new RegExp(`(?:${DEFAULT_SUPPORT_PATH_PATTERN})|(?:${extraPattern})`, 'i') };
+}
+
+function normalizeScopePath(repoRoot, inputBaseDir, raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, rel: null };
+  const slashNorm = trimmed.replace(/\\/g, '/');
+  const resolved = path.isAbsolute(trimmed)
+    ? (fs.existsSync(trimmed) ? fs.realpathSync(trimmed) : path.resolve(trimmed))
+    : path.resolve(inputBaseDir, slashNorm);
+  const rel = path.relative(repoRoot, resolved).replace(/\\/g, '/');
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../')) {
+    return { ok: false, error: `Scope path escapes repository root: "${raw}"` };
+  }
+  const clean = path.posix.normalize(rel).replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!clean || clean === '.' || clean === '..' || clean.startsWith('../')) {
+    return { ok: false, error: `Invalid scope path: "${raw}"` };
+  }
+  return { ok: true, rel: clean };
+}
+
+function resolvePathScope(opts, repoRoot, inputBaseDir) {
   if (opts.argError) return { error: opts.argError };
   if (opts.pathsRaw.length === 0 && opts.pathsFiles.length === 0) return null;
   const scope = new Set();
   for (const chunk of opts.pathsRaw) {
     for (const part of chunk.split(',')) {
-      const norm = normalizeScopePath(opts.repoPath, part);
-      if (norm) scope.add(norm);
+      if (!part.trim()) continue;
+      const norm = normalizeScopePath(repoRoot, inputBaseDir, part);
+      if (!norm.ok) return { error: norm.error };
+      if (norm.rel) scope.add(norm.rel);
     }
   }
   for (const fileArg of opts.pathsFiles) {
@@ -133,8 +187,9 @@ function resolvePathScope(opts) {
     for (const line of content.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) continue;
-      const norm = normalizeScopePath(opts.repoPath, trimmed);
-      if (norm) scope.add(norm);
+      const norm = normalizeScopePath(repoRoot, inputBaseDir, trimmed);
+      if (!norm.ok) return { error: norm.error };
+      if (norm.rel) scope.add(norm.rel);
     }
   }
   if (scope.size === 0) return { error: '--paths / --paths-file resolved to zero valid repo-relative paths' };
@@ -320,7 +375,7 @@ function detectSparseNumberKeys(text) {
   for (const b of blocks) {
     const matches = [...b.matchAll(/(?:["'](\d{1,4})["']|\b(\d{1,4}))\s*:\s*([^\n,]{1,60})/g)];
     if (matches.length < 6) continue;
-    // If every value is a simple short label string (e.g. TMDb genre ID -> "Drama"), treat as an enum map.
+    // If every value is a simple short label string (e.g. numeric enum ID -> "Label"), treat as an enum map.
     const allShortStrings = matches.every((m) => /^\s*["'][A-Za-zА-Яа-яІіЇїЄєҐґ0-9 _&-]{2,32}["']\s*$/.test(m[3]));
     if (allShortStrings) continue;
     const nums = matches.map((m) => Number(m[1] || m[2]));
@@ -409,45 +464,109 @@ function unquoteGitPath(rawPath) {
   return p;
 }
 
-function scanDiff(repoPath, baseRef, pathScope = null) {
-  if (pathScope && pathScope.error) {
+function scanDiff(opts) {
+  const { repoPath: inputPath, diffBase: baseRef, staged } = opts;
+  if (opts.argError) {
     return {
       mode: 'diff',
-      baseRef: baseRef || 'HEAD',
-      error: pathScope.error,
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: opts.argError,
       flags: [],
       verdict: 'ERROR_FAIL_CLOSED',
       exitCode: 2,
     };
   }
-  const isGit = runGit(repoPath, ['rev-parse', '--is-inside-work-tree']);
-  if (!isGit.ok) {
+  const supportBuilt = buildSupportPathRegex(opts.supportPathsPattern);
+  if (!supportBuilt.ok) {
     return {
       mode: 'diff',
-      baseRef: baseRef || 'HEAD',
-      error: `Not a git repository: ${repoPath}`,
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: supportBuilt.error,
+      flags: [],
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
+  const domainIdBuilt = buildDomainIdRegex(opts.domainIdsPattern);
+  if (!domainIdBuilt.ok) {
+    return {
+      mode: 'diff',
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: domainIdBuilt.error,
+      flags: [],
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
+  const domainIdRe = domainIdBuilt.regex;
+
+  let repoStat;
+  try {
+    repoStat = fs.statSync(inputPath);
+  } catch {
+    return {
+      mode: 'diff',
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: `Repository path does not exist: ${inputPath}`,
+      flags: [],
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
+  if (!repoStat.isDirectory()) {
+    return {
+      mode: 'diff',
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: `Repository path is not a directory: ${inputPath}`,
       flags: [],
       verdict: 'ERROR_FAIL_CLOSED',
       exitCode: 2,
     };
   }
 
-  let effectiveBase = baseRef || 'HEAD';
-  if (baseRef) {
-    const checkRef = runGit(repoPath, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
-    if (!checkRef.ok) {
-      return {
-        mode: 'diff',
-        baseRef,
-        error: `Invalid git ref "${baseRef}": ${checkRef.stderr || 'not found'}`,
-        flags: [],
-        verdict: 'ERROR_FAIL_CLOSED',
-        exitCode: 2,
-      };
+  const topRes = runGit(inputPath, ['rev-parse', '--show-toplevel']);
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    return {
+      mode: 'diff',
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: `Not a git repository: ${inputPath}`,
+      flags: [],
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
+  const repoPath = fs.realpathSync(topRes.stdout.trim());
+  const realInputPath = fs.realpathSync(inputPath);
+  const pathScope = resolvePathScope(opts, repoPath, realInputPath);
+  if (pathScope && pathScope.error) {
+    return {
+      mode: 'diff',
+      baseRef: staged ? '--cached' : (baseRef || 'HEAD'),
+      error: pathScope.error,
+      flags: [],
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
+
+  let effectiveBase = staged ? null : (baseRef || 'HEAD');
+  if (!staged) {
+    if (baseRef) {
+      const checkRef = runGit(repoPath, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+      if (!checkRef.ok) {
+        return {
+          mode: 'diff',
+          baseRef,
+          error: `Invalid git ref "${baseRef}": ${checkRef.stderr || 'not found'}`,
+          flags: [],
+          verdict: 'ERROR_FAIL_CLOSED',
+          exitCode: 2,
+        };
+      }
+    } else {
+      const hasHead = runGit(repoPath, ['rev-parse', '--verify', 'HEAD']);
+      if (!hasHead.ok) effectiveBase = null;
     }
-  } else {
-    const hasHead = runGit(repoPath, ['rev-parse', '--verify', 'HEAD']);
-    if (!hasHead.ok) effectiveBase = null;
   }
 
   // Query changed paths first with rename detection (-M) so multi-MB data/JSON moves never overflow git diff's stdout buffer.
@@ -501,7 +620,9 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
     }
   }
 
-  const diffFlags = ['diff', '-M', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--unified=0'];
+  // Force textual diffs (--text) and literal pathspecs (:(literal)) so .gitattributes (-diff) or brackets ([id]) cannot bypass or widen scope.
+  const diffFlags = ['diff', '--text', '-M', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--unified=0'];
+  const expectedDiffTargets = new Set();
   const chunks = [];
   let currentChunk = [];
   for (const group of codeDiffGroups) {
@@ -509,10 +630,14 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
       chunks.push(currentChunk);
       currentChunk = [];
     }
-    currentChunk.push(...group);
+    for (const p of group) {
+      currentChunk.push(`:(literal)${p}`);
+    }
+    expectedDiffTargets.add(group[group.length - 1]);
   }
   if (currentChunk.length > 0) chunks.push(currentChunk);
 
+  const seenDiffFiles = new Set();
   for (const chunk of chunks) {
     const diffRes = effectiveBase
       ? runGit(repoPath, [...diffFlags, effectiveBase, '--', ...chunk])
@@ -531,7 +656,10 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
     let currentFile = null;
     let prevOldFile = null;
     for (const line of diffRes.stdout.split('\n')) {
-      if (line.startsWith('--- ')) {
+      if (line.startsWith('diff --git ')) {
+        const m = line.match(/^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/);
+        if (m) seenDiffFiles.add(m[2]);
+      } else if (line.startsWith('--- ')) {
         const src = line.slice(4).trim();
         prevOldFile = src === '/dev/null' ? null : unquoteGitPath(src);
       } else if (line.startsWith('+++ ')) {
@@ -543,6 +671,7 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
           currentFile = unquoteGitPath(target);
         }
         if (currentFile) {
+          seenDiffFiles.add(currentFile);
           if (!addedByFile.has(currentFile)) addedByFile.set(currentFile, []);
           if (!removedByFile.has(currentFile)) removedByFile.set(currentFile, []);
         }
@@ -553,11 +682,33 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
       }
     }
   }
+  for (const expected of expectedDiffTargets) {
+    if (!seenDiffFiles.has(expected)) {
+      return {
+        mode: 'diff',
+        baseRef: effectiveBase || '--cached',
+        error: `Missing diff output for changed code file "${expected}" (check gitattributes or binary markers)`,
+        flags: [],
+        verdict: 'ERROR_FAIL_CLOSED',
+        exitCode: 2,
+      };
+    }
+  }
 
-  // Always include untracked non-ignored files so newly created files cannot bypass the gate.
-  const untracked = runGit(repoPath, ['ls-files', '-z', '--others', '--exclude-standard']);
+  // Include untracked non-ignored files in working-tree diff mode (skip in --staged pre-commit mode).
   let untrackedCount = 0;
-  if (untracked.ok) {
+  if (!staged) {
+    const untracked = runGit(repoPath, ['ls-files', '-z', '--others', '--exclude-standard']);
+    if (!untracked.ok) {
+      return {
+        mode: 'diff',
+        baseRef: effectiveBase || '--cached',
+        error: `git ls-files --others failed: ${untracked.stderr}`,
+        flags: [],
+        verdict: 'ERROR_FAIL_CLOSED',
+        exitCode: 2,
+      };
+    }
     for (const rel of untracked.stdout.split('\0')) {
       if (!rel || isIgnoredPath(rel) || addedByFile.has(rel)) continue;
       if (pathScope && !pathScope.has(rel)) continue;
@@ -565,18 +716,43 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
       let st;
       try {
         st = fs.statSync(full);
-      } catch {
-        continue;
+      } catch (err) {
+        return {
+          mode: 'diff',
+          baseRef: effectiveBase || '--cached',
+          error: `Failed to stat untracked file "${rel}": ${err.message}`,
+          flags: [],
+          verdict: 'ERROR_FAIL_CLOSED',
+          exitCode: 2,
+        };
       }
       if (!st.isFile()) continue;
       untrackedCount += 1;
+      const ext = path.extname(rel).toLowerCase();
       if (st.size > 2 * 1024 * 1024) {
+        if (CODE_EXTS.has(ext) || ext === '.sh') {
+          return {
+            mode: 'diff',
+            baseRef: effectiveBase || '--cached',
+            error: `Untracked code file "${rel}" exceeds 2 MiB scanner limit (${(st.size / (1024 * 1024)).toFixed(2)} MiB)`,
+            flags: [],
+            verdict: 'ERROR_FAIL_CLOSED',
+            exitCode: 2,
+          };
+        }
         addedByFile.set(rel, []);
       } else {
         try {
           addedByFile.set(rel, fs.readFileSync(full, 'utf8').split('\n'));
-        } catch {
-          addedByFile.set(rel, []);
+        } catch (err) {
+          return {
+            mode: 'diff',
+            baseRef: effectiveBase || '--cached',
+            error: `Failed to read untracked file "${rel}": ${err.message}`,
+            flags: [],
+            verdict: 'ERROR_FAIL_CLOSED',
+            exitCode: 2,
+          };
         }
       }
       removedByFile.set(rel, []);
@@ -598,18 +774,24 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
 
     // Check large non-code data blobs added inside source tree
     if (SOURCE_ROOT_PREFIX_RE.test(file) && DATA_EXTS.has(ext)) {
-      try {
-        const st = fs.statSync(full);
-        if (st.size >= 250 * 1024) {
-          flags.push({
-            severity: 'HIGH',
-            kind: 'data_blob_added_in_src',
-            file,
-            detail: `Added ${(st.size / (1024 * 1024)).toFixed(2)} MB non-code data file inside source tree`,
-          });
+      let blobSize = null;
+      if (staged) {
+        const sizeRes = runGit(repoPath, ['cat-file', '-s', `:${file}`]);
+        if (sizeRes.ok) blobSize = Number.parseInt(sizeRes.stdout.trim(), 10);
+      } else {
+        try {
+          blobSize = fs.statSync(full).size;
+        } catch {
+          blobSize = null;
         }
-      } catch {
-        // ignore missing deleted file
+      }
+      if (typeof blobSize === 'number' && Number.isFinite(blobSize) && blobSize >= 250 * 1024) {
+        flags.push({
+          severity: 'HIGH',
+          kind: 'data_blob_added_in_src',
+          file,
+          detail: `Added ${(blobSize / (1024 * 1024)).toFixed(2)} MB non-code data file inside source tree`,
+        });
       }
       continue;
     }
@@ -695,27 +877,39 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
       });
     }
 
-    // 4. Hardcoded entity IDs / external download URLs
-    const ids = text.match(BENCHMAX_ID_RE) || [];
+    // 4. Hardcoded direct data-download URLs or custom --domain-ids in executable code (line + block comments stripped)
+    const activeCodeText = lines
+      .map((l) => stripInlineComment(l, ext))
+      .join('\n')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    const ids = activeCodeText.match(domainIdRe) || [];
     if (ids.length >= 2) {
       flags.push({
         severity: 'HIGH',
         kind: 'benchmax_hardcoded_ids',
         file,
-        detail: `${ids.length} hardcoded entity IDs/download URLs added in source`,
+        detail: `${ids.length} hardcoded entity IDs/download URLs added in executable source`,
       });
     }
 
-    // 5. Hardcoded entity/override map (> 5 key-value literal entries in a non-UI/non-copy/non-i18n file)
+    // 5. Hardcoded entity/override map (> 5 key-value literal entries in a non-UI/non-copy/non-i18n/non-config file)
     const isUiOrCopy = /\.(tsx|jsx)$/.test(file) || /(?:^|\/)(?:i18n|locales?|translations?|messages|copy|theme|tokens|colors)(?:\/|\.)/i.test(file);
     if (!isUiOrCopy) {
-      const mapEntries = lines.filter((l) => /^\s*(?:\[\s*)?["'][^"'\n]{2,50}["']\s*(?:[:,]\s*["'\[{])/.test(stripInlineComment(l, ext))).length;
-      if (mapEntries >= 6 && loc <= 120) {
+      const kvLines = [];
+      for (const l of lines) {
+        const code = stripInlineComment(l, ext);
+        const m = code.match(/^\s*(?:\[\s*)?["']([^"'\n]{2,50})["']\s*[:,]\s*["']([^"'\n]{1,120})["']/);
+        if (!m) continue;
+        const [, k, v] = m;
+        if (HTTP_OR_CONFIG_KEY_RE.test(k) || HTTP_OR_CONFIG_VAL_RE.test(v)) continue;
+        kvLines.push(code);
+      }
+      if (kvLines.length >= 6 && loc <= 120) {
         flags.push({
           severity: 'HIGH',
           kind: 'hardcoded_override_map_added',
           file,
-          detail: `${mapEntries} hardcoded literal map entries added in ${loc} LOC (store entity/alias mappings in data/DB, not logic)`,
+          detail: `${kvLines.length} hardcoded literal map entries added in ${loc} LOC (store entity/alias mappings in data/DB, not logic)`,
         });
       }
     }
@@ -797,8 +991,33 @@ function scanDiff(repoPath, baseRef, pathScope = null) {
 }
 
 function scanRepo(opts) {
-  const { repoPath, commits, top } = opts;
+  const { repoPath: inputPath, commits, top } = opts;
+  if (opts.argError) {
+    return { mode: 'repo', repoPath: inputPath, error: opts.argError, verdict: 'ERROR_FAIL_CLOSED', exitCode: 2 };
+  }
+  let repoStat;
+  try {
+    repoStat = fs.statSync(inputPath);
+  } catch {
+    return { mode: 'repo', repoPath: inputPath, error: `Repository path does not exist: ${inputPath}`, verdict: 'ERROR_FAIL_CLOSED', exitCode: 2 };
+  }
+  if (!repoStat.isDirectory()) {
+    return { mode: 'repo', repoPath: inputPath, error: `Repository path is not a directory: ${inputPath}`, verdict: 'ERROR_FAIL_CLOSED', exitCode: 2 };
+  }
+  const supportBuilt = buildSupportPathRegex(opts.supportPathsPattern);
+  if (!supportBuilt.ok) {
+    return { mode: 'repo', repoPath: inputPath, error: supportBuilt.error, verdict: 'ERROR_FAIL_CLOSED', exitCode: 2 };
+  }
+  const domainIdBuilt = buildDomainIdRegex(opts.domainIdsPattern);
+  if (!domainIdBuilt.ok) {
+    return { mode: 'repo', repoPath: inputPath, error: domainIdBuilt.error, verdict: 'ERROR_FAIL_CLOSED', exitCode: 2 };
+  }
+  const supportPathRe = supportBuilt.regex;
+  const domainIdRe = domainIdBuilt.regex;
+  const topRes = runGit(inputPath, ['rev-parse', '--show-toplevel']);
+  const repoPath = topRes.ok && topRes.stdout.trim() ? topRes.stdout.trim() : inputPath;
   const allFiles = listRepoFiles(repoPath);
+  const unreadableFiles = [];
 
   let srcLoc = 0;
   let supportSrcLoc = 0;
@@ -889,6 +1108,7 @@ function scanRepo(opts) {
     try {
       text = fs.readFileSync(full, 'utf8');
     } catch {
+      unreadableFiles.push(rel);
       continue;
     }
     const rawLines = text.split('\n');
@@ -898,7 +1118,7 @@ function scanRepo(opts) {
     const loc = lines.length;
     srcCount += 1;
     srcLoc += loc;
-    if (SUPPORT_PATH_RE.test(rel)) supportSrcLoc += loc;
+    if (supportPathRe.test(rel)) supportSrcLoc += loc;
 
     const key = subsystemKey(rel);
     if (key) subsystemSrc.set(key, (subsystemSrc.get(key) || 0) + loc);
@@ -906,7 +1126,8 @@ function scanRepo(opts) {
     const branches = countBranches(lines, ext);
     const regexes = countRegexes(lines, ext);
     const edgeKw = countEdgeKeywords(lines, ext);
-    const benchIds = (activeText.match(BENCHMAX_ID_RE) || []).length;
+    const activeCodeText = lines.map((l) => stripInlineComment(l, ext)).join('\n');
+    const benchIds = (activeCodeText.match(domainIdRe) || []).length;
     const litBranches = countLiteralBranches(lines, ext).count;
     const testEnvHits = lines.filter((l) => TEST_ENV_SHORTCUT_RE.test(stripInlineComment(l, ext))).length;
 
@@ -959,6 +1180,16 @@ function scanRepo(opts) {
     }
   }
   subsystems.sort((a, b) => b.totalLoc - a.totalLoc);
+
+  if (unreadableFiles.length > 0) {
+    return {
+      mode: 'repo',
+      repoPath,
+      error: `Incomplete scan: failed to read ${unreadableFiles.length} source file(s): ${unreadableFiles.slice(0, 5).join(', ')}`,
+      verdict: 'ERROR_FAIL_CLOSED',
+      exitCode: 2,
+    };
+  }
 
   // Git forensics: scoped fix-loops + per-file consecutive fix streaks (>=3 fixes within 15 commits)
   const gitForensics = { commitsScanned: 0, fixLoopScopes: [], fileFixStreaks: [], topChurnFiles: [] };
@@ -1123,6 +1354,12 @@ function printMarkdown(report) {
     return;
   }
 
+  if (report.error) {
+    console.log(`# Anti-AI Code Slop & Edge-Case Audit — ${path.basename(report.repoPath)}`);
+    console.log(`Verdict: **${report.verdict}**\nError: ${report.error}`);
+    return;
+  }
+
   const s = report.summary;
   console.log(`# Anti-AI Code Slop & Edge-Case Audit — ${path.basename(report.repoPath)}`);
   console.log(`Overall Slop/Edge-Case Risk: **${s.overallRisk} / 10** | Verdict: **${report.verdict}**`);
@@ -1202,10 +1439,11 @@ function printMarkdown(report) {
 }
 
 const opts = parseArgs(process.argv.slice(2));
-const pathScope = opts.diff ? resolvePathScope(opts) : null;
-const report = opts.diff ? scanDiff(opts.repoPath, opts.diffBase, pathScope) : scanRepo(opts);
+const report = opts.diff ? scanDiff(opts) : scanRepo(opts);
 if (opts.json) console.log(JSON.stringify(report, null, 2));
 else printMarkdown(report);
-if (report.mode === 'diff' && !opts.noFail && report.exitCode) {
+if (report.verdict === 'ERROR_FAIL_CLOSED') {
+  process.exitCode = report.exitCode || 2;
+} else if (report.mode === 'diff' && !opts.noFail && report.exitCode) {
   process.exitCode = report.exitCode;
 }
