@@ -1,0 +1,6 @@
+interface:
+  display_name: "Deus Architect"
+  short_description: "End-to-end SA design, grilling, Confluence docs & review flow"
+  default_prompt: "Use $deus-architect to verify live system state, run a Plan Mode architectural grill, and produce a publication-grade architecture document."
+policy:
+  allow_implicit_invocation: true
